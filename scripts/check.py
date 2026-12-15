@@ -17,6 +17,8 @@ from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Image, JointState, LaserScan
 from tf2_ros import Buffer, TransformListener
 
+from spawn_robot import READY as TIAGO_CONTROLLERS_READY
+
 
 def simulation_exited():
     """True only when supervisord positively reports the simulation as stopped."""
@@ -62,7 +64,11 @@ def main():
     counts = dict(clock=0, scan=0, image=0, odom=0)
     hospital = args.scene == 'hospital'
     if hospital:
-        counts.update(joints=0, rear_scan=0)
+        from hospital_interfaces.msg import OperatingRoomState
+        from rclpy.qos import DurabilityPolicy, QoSProfile
+
+        counts.update(joints=0, rear_scan=0, hospital_state=0, device_joints=0, robot_controllers=0)
+        expected_devices = {'intervention_or_1_slide', 'clinical_corridor_1_hinge', 'ct_lift', 'ct_table_slide'}
     positions = []
     scan_frames = set()
     failures = []
@@ -113,6 +119,22 @@ def main():
     if hospital:
         subscriptions += [node.create_subscription(JointState, '/joint_states', joints, qos_profile_sensor_data),
                           node.create_subscription(LaserScan, '/scan_rear_raw', rear_scan, qos_profile_sensor_data)]
+        def hospital_state(_message):
+            counts['hospital_state'] = 1
+
+        def device_joints(message):
+            if expected_devices.issubset(message.name) and len(message.name) == len(message.position):
+                counts['device_joints'] = 1
+
+        subscriptions += [
+            node.create_subscription(OperatingRoomState, '/hospital/operating_room/state', hospital_state,
+                                     QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)),
+            node.create_subscription(JointState, '/sti/hospital/joint_states', device_joints, 10),
+        ]
+    minimum = dict.fromkeys(counts, 3)
+    if hospital:
+        minimum.update(hospital_state=1, device_joints=1, robot_controllers=1)
+
     buffer = Buffer()
     listener = TransformListener(buffer, node)
     publisher = node.create_publisher(Twist, '/mobile_base_controller/cmd_vel_unstamped' if hospital else '/cmd_vel', 10)
@@ -126,7 +148,9 @@ def main():
         next_liveness = time.monotonic() + 2
         while time.monotonic() < deadline:
             rclpy.spin_once(node, timeout_sec=0.1)
-            if min(counts.values()) >= 3 and has_lidar_transform():
+            if hospital:
+                counts['robot_controllers'] = int(TIAGO_CONTROLLERS_READY.is_file())
+            if all(counts[name] >= required for name, required in minimum.items()) and has_lidar_transform():
                 break
             # Don't wait minutes for sensors from a simulation that already exited.
             if time.monotonic() >= next_liveness:
@@ -142,15 +166,19 @@ def main():
                 if progress['sim'] is not None and waited > STALL_SECONDS:
                     raise SystemExit(f'FAIL: simulation time stopped advancing for {STALL_SECONDS} s: '
                                      f'{stall_cause()}')
-        failures.extend(name for name, count in counts.items() if count < 3)
+        failures.extend(name for name, count in counts.items() if count < minimum[name])
         if not has_lidar_transform():
             failures.append('lidar transform')
         if args.motion and not failures:
             start = positions[-1]
             command = Twist()
             command.linear.x = 0.15
-            deadline = time.monotonic() + 3
+            sim_start = progress['sim'][0] + progress['sim'][1] / 1e9
+            deadline = time.monotonic() + 45
             while time.monotonic() < deadline:
+                sec, nsec = progress['sim']
+                if sec + nsec / 1e9 - sim_start >= 1:
+                    break
                 publisher.publish(command)
                 rclpy.spin_once(node, timeout_sec=0.05)
             publisher.publish(Twist())
@@ -163,7 +191,9 @@ def main():
         print('Valid messages:', counts)
         if failures:
             raise SystemExit('FAIL: ' + ', '.join(failures) + '. Inspect /tmp/sti/{gazebo,bridge,rviz}.log')
-        print('PASS: rendered sensors, clock, odometry, TF' + (' and motion' if args.motion else ''))
+        print('PASS: rendered sensors, clock, odometry, TF'
+              + (', hospital controller and device joints' if hospital else '')
+              + (' and motion' if args.motion else ''))
     finally:
         for _ in range(3):
             publisher.publish(Twist())

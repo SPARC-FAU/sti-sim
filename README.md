@@ -103,3 +103,50 @@ folder there and run `colcon build` again.
 
 Still stuck? Post the output of `python3 sim.py doctor` and
 `python3 sim.py logs` when you ask for help.
+
+## Use the Hospital Controller
+
+The hospital scene starts the Siemens Hospital Controller with the FAU-RCC
+ROS 2 Humble patch. Open **Hospital Control** in RViz to operate doors, the CT
+table and scanner, the laboratory and the operating-room controls. The doors
+start closed. They and the CT table move in Gazebo. Lab results, cleanliness
+and X-ray activity are simulated ROS state.
+
+To try a door from Python, build the starter package inside
+`python3 sim.py shell` and run its action client:
+
+```sh
+cd /workspace
+colcon build --symlink-install --packages-select sti_examples
+source /colcon/install/setup.bash
+ros2 run sti_examples door_control open
+ros2 run sti_examples door_control close
+```
+
+The example prints feedback for `intervention_or_1`. Watch it in Gazebo or
+under **Hospital Control → Clinical Corridor** in RViz. Use `--door` to select
+another device. The [Python source](starter/src/sti_examples/sti_examples/door_control.py)
+shows how to send a goal and read its result.
+
+If your workspace predates the example, copy `door_control.py` from the linked
+source into your workspace, then run `python3 /workspace/door_control.py open`
+inside the simulation shell.
+
+You can also call the controller's ROS interfaces directly:
+
+```sh
+ros2 action send_goal /hospital/doors/operate hospital_interfaces/action/OperateDoor \
+  "{device_id: intervention_or_1, command: 0}" --feedback
+ros2 service call /hospital/operating_room/get_state hospital_interfaces/srv/GetOperatingRoomState '{}'
+```
+
+The activity logger observes TIAGo as `robot_1`. To receive missions from the
+panel, provide an `ExecuteTask` action server at
+`/hospital/robot_1/ward/execute_task` in your own ROS package. The robot's
+keyboard reset resets TIAGo only. Restart the simulation to reset the hospital
+devices.
+
+The image builds the [public Siemens source](https://github.com/Siemens-Healthineers/HOSPITAL-CONTROLLER)
+at a pinned revision and applies the [FAU-RCC Humble patch](docker/hospital-controller/humble.patch).
+The controller packages and the patch are GPL-3.0-or-later. Their licence and
+notices are installed in `/opt/sti-hospital-controller`.

@@ -12,6 +12,9 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+CHECK_COMMAND = ('source /opt/ros/humble/setup.bash && '
+                 'source /opt/sti-hospital-controller/local_setup.bash && '
+                 'python3 /opt/sti/scripts/check.py')
 STATE = ROOT / '.sti-state.json'
 # The hospital model is not part of the repository; it is downloaded separately.
 ARENA = ROOT / 'worlds/2026_09_01_RoboCup_HCC_Arena_V1.glb'
@@ -333,7 +336,7 @@ def main():
                     started = True
                     # Do not mask missing sensor data as a successful start.
                     run(command + ['exec', '-T', 'sim', 'bash', '-lc',
-                                   'source /opt/ros/humble/setup.bash && python3 /opt/sti/scripts/check.py'], env)
+                                   CHECK_COMMAND], env)
                     run(command + ['exec', '-T', 'sim', 'grep', 'OpenGL renderer string', '/tmp/sti/renderer.log'], env)
                     # Re-open windows the user closed; a window the graphics
                     # driver cannot show counts as a failed start.
@@ -370,7 +373,7 @@ def main():
             print('Image: built for the Docker engine architecture shown above.')
             run(command + ['config', '--quiet'], env)
         elif args.command == 'check':
-            script = 'source /opt/ros/humble/setup.bash && python3 /opt/sti/scripts/check.py'
+            script = CHECK_COMMAND
             if args.motion:
                 script += ' --motion'
             run(command + ['exec', '-T', 'sim', 'bash', '-lc', script], env)

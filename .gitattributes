@@ -5,3 +5,4 @@ Dockerfile text eol=lf
 *.txt text eol=lf
 *.yaml text eol=lf
 *.rviz text eol=lf
+docker/hospital-controller/humble.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof

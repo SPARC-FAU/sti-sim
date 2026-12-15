@@ -17,7 +17,9 @@ with `--ros-args -p use_sim_time:=true`.
 
 `src/sti_examples` is an example package. Its keyboard control
 (`ros2 run sti_examples keyboard_teleop`) shows how to drive the base and move
-the torso and head.
+the torso and head. In the hospital scene, run
+`ros2 run sti_examples door_control open` to open the first intervention door
+and print its progress. Run `ros2 run sti_examples door_control close` to close it.
 
 ## Moving your code
 

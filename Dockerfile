@@ -74,14 +74,19 @@ RUN case "$TARGETARCH" in \
     && apt-get update && apt-get install -y --no-install-recommends /tmp/virtualgl.deb \
     && rm -rf /tmp/virtualgl.deb /var/lib/apt/lists/*
 
+COPY docker/hospital-controller /tmp/sti-hospital-controller
+RUN bash /tmp/sti-hospital-controller/install.sh && rm -rf /tmp/sti-hospital-controller
+
 RUN mkdir -p /opt/sti
 COPY config /opt/sti/config
 COPY worlds /opt/sti/worlds
 COPY scripts /opt/sti/scripts
 RUN chmod +x /opt/sti/scripts/*.sh \
-    && python3 /opt/sti/scripts/prepare_hospital.py \
-      /opt/sti/worlds/2026_09_01_RoboCup_HCC_Arena_V1.glb /opt/sti/worlds/hospital \
     && source /opt/ros/humble/setup.bash \
+    && source /opt/sti-hospital-controller/local_setup.bash \
+    && python3 /opt/sti/scripts/prepare_hospital_devices.py \
+      /opt/sti/worlds/2026_09_01_RoboCup_HCC_Arena_V1.glb /opt/sti/worlds/hospital.sdf \
+      /opt/sti/config/tiago_bridge.yaml /opt/sti-hospital-controller/share/hospital_description \
     && python3 /opt/sti/scripts/check_dependencies.py \
     && ros2 launch /opt/sti/scripts/hospital.launch.py --show-args \
     && python3 /opt/sti/scripts/validate_world.py
@@ -94,7 +99,7 @@ RUN getent group "$STI_GID" >/dev/null || groupadd --gid "$STI_GID" student \
     && useradd --create-home --non-unique --uid "$STI_UID" --gid "$STI_GID" --shell /bin/bash student \
     && mkdir -p /workspace /colcon /tmp/sti \
     && chown student:"$STI_GID" /workspace /colcon /tmp/sti \
-    && echo 'source /opt/ros/humble/setup.bash' >> /home/student/.bashrc \
+    && echo 'source /opt/sti-hospital-controller/setup.bash' >> /home/student/.bashrc \
     && echo 'if [[ -f /colcon/install/setup.bash ]]; then source /colcon/install/setup.bash; fi' >> /home/student/.bashrc
 # Build output goes to the /colcon volume, never into the student's workspace/.
 ENV COLCON_DEFAULTS_FILE=/opt/sti/config/colcon.yaml COLCON_LOG_PATH=/colcon/log

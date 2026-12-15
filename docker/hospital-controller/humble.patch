@@ -1,0 +1,116 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+
+ROS 2 Humble parameter callback compatibility from FAU-RCC.
+
+--- a/src/hospital_controller/include/hospital_controller/ct_scanner_controller_node.hpp
++++ b/src/hospital_controller/include/hospital_controller/ct_scanner_controller_node.hpp
+@@ -132,7 +132,7 @@
+       stopwatch_pub_;
+   rclcpp_action::Server<MoveTable>::SharedPtr move_table_action_server_;
+   rclcpp_action::Server<RunScan>::SharedPtr run_scan_action_server_;
+-  PostSetParametersCallbackHandle::SharedPtr parameter_callback_handle_;
++  OnSetParametersCallbackHandle::SharedPtr parameter_callback_handle_;
+ 
+   std::atomic<double> table_move_duration_;
+   std::atomic<double> scan_duration_;
+--- a/src/hospital_controller/include/hospital_controller/door_controller_node.hpp
++++ b/src/hospital_controller/include/hospital_controller/door_controller_node.hpp
+@@ -71,7 +71,7 @@
+       stopwatch_pub_;
+   rclcpp::Service<GetDoorStates>::SharedPtr door_states_service_;
+   rclcpp_action::Server<OperateDoor>::SharedPtr door_action_server_;
+-  PostSetParametersCallbackHandle::SharedPtr parameter_callback_handle_;
++  OnSetParametersCallbackHandle::SharedPtr parameter_callback_handle_;
+ 
+   std::vector<std::string> door_ids_;
+   std::atomic<double> open_duration_;
+--- a/src/hospital_controller/include/hospital_controller/lab_controller_node.hpp
++++ b/src/hospital_controller/include/hospital_controller/lab_controller_node.hpp
+@@ -65,7 +65,7 @@
+   rclcpp::Publisher<hospital_interfaces::msg::Stopwatch>::SharedPtr
+       stopwatch_pub_;
+   rclcpp_action::Server<AnalyzeBlood>::SharedPtr analyze_blood_action_server_;
+-  PostSetParametersCallbackHandle::SharedPtr parameter_callback_handle_;
++  OnSetParametersCallbackHandle::SharedPtr parameter_callback_handle_;
+ 
+   std::atomic<double> analysis_duration_;
+   std::atomic<double> publish_rate_;
+--- a/src/hospital_controller/include/hospital_controller/operating_room_controller_node.hpp
++++ b/src/hospital_controller/include/hospital_controller/operating_room_controller_node.hpp
+@@ -36,7 +36,7 @@
+   rclcpp::Publisher<OperatingRoomState>::SharedPtr state_pub_;
+   rclcpp::Service<SetCleanliness>::SharedPtr set_cleanliness_service_;
+   rclcpp::Service<GetOperatingRoomState>::SharedPtr get_state_service_;
+-  PostSetParametersCallbackHandle::SharedPtr parameter_callback_handle_;
++  OnSetParametersCallbackHandle::SharedPtr parameter_callback_handle_;
+ 
+   // Services and parameter updates may run on different executor threads.
+   OperatingRoomState state_;
+--- a/src/hospital_controller/src/ct_scanner_controller_node.cpp
++++ b/src/hospital_controller/src/ct_scanner_controller_node.cpp
+@@ -113,9 +113,13 @@
+ 
+   // Values were already range-checked by rclcpp, which rejects the whole
+   // request before anything is applied; only committed values reach here.
+-  parameter_callback_handle_ = this->add_post_set_parameters_callback(
++  // Humble: no post-set parameter callbacks (Iron+), the on-set one instead
++  parameter_callback_handle_ = this->add_on_set_parameters_callback(
+       [this](const std::vector<rclcpp::Parameter>& parameters) {
+         apply_parameters(parameters);
++        rcl_interfaces::msg::SetParametersResult result;
++        result.successful = true;
++        return result;
+       });
+ }
+ 
+--- a/src/hospital_controller/src/door_controller_node.cpp
++++ b/src/hospital_controller/src/door_controller_node.cpp
+@@ -101,9 +101,13 @@
+ 
+   // Values were already range-checked by rclcpp, which rejects the whole
+   // request before anything is applied; only committed values reach here.
+-  parameter_callback_handle_ = this->add_post_set_parameters_callback(
++  // Humble: no post-set parameter callbacks (Iron+), the on-set one instead
++  parameter_callback_handle_ = this->add_on_set_parameters_callback(
+       [this](const std::vector<rclcpp::Parameter>& parameters) {
+         apply_parameters(parameters);
++        rcl_interfaces::msg::SetParametersResult result;
++        result.successful = true;
++        return result;
+       });
+ 
+   door_states_service_ = this->create_service<GetDoorStates>(
+--- a/src/hospital_controller/src/lab_controller_node.cpp
++++ b/src/hospital_controller/src/lab_controller_node.cpp
+@@ -71,9 +71,13 @@
+ 
+   // Values were already range-checked by rclcpp, which rejects the whole
+   // request before anything is applied; only committed values reach here.
+-  parameter_callback_handle_ = this->add_post_set_parameters_callback(
++  // Humble: no post-set parameter callbacks (Iron+), the on-set one instead
++  parameter_callback_handle_ = this->add_on_set_parameters_callback(
+       [this](const std::vector<rclcpp::Parameter>& parameters) {
+         apply_parameters(parameters);
++        rcl_interfaces::msg::SetParametersResult result;
++        result.successful = true;
++        return result;
+       });
+ }
+ 
+--- a/src/hospital_controller/src/operating_room_controller_node.cpp
++++ b/src/hospital_controller/src/operating_room_controller_node.cpp
+@@ -45,9 +45,13 @@
+ 
+   // Applied after rclcpp committed the change, so the published state never
+   // reports a value that was rejected.
+-  parameter_callback_handle_ = this->add_post_set_parameters_callback(
++  // Humble: no post-set parameter callbacks (Iron+), the on-set one instead
++  parameter_callback_handle_ = this->add_on_set_parameters_callback(
+       [this](const std::vector<rclcpp::Parameter>& parameters) {
+         apply_parameters(parameters);
++        rcl_interfaces::msg::SetParametersResult result;
++        result.successful = true;
++        return result;
+       });
+ }
+ 

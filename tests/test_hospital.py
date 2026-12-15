@@ -51,6 +51,17 @@ class ConversionTests(unittest.TestCase):
                                     converter.transform({'translation': [1, 2, 3], 'scale': [2, 2, 2]}))
         self.assertEqual(converter.position(matrix, [1, 2, 3]), (13, -39, 26))
 
+    def test_siemens_external_geometry_preserves_z_up(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root / 'input.glb')
+            embedded = converter.GLB(root / 'input.glb')
+            embedded.data['buffers'][0]['uri'] = 'mesh.bin'
+            (root / 'mesh.bin').write_bytes(embedded.binary)
+            (root / 'mesh.gltf').write_text(json.dumps(embedded.data))
+            vertices = next(converter.ExternalGLTF(root / 'mesh.gltf').primitives())[1]
+            self.assertEqual(vertices[2], (0, 0, 2))
+
     def test_floor_normalization_roof_removal_and_collision_floor(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'input.glb'

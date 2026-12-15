@@ -41,10 +41,10 @@ def transform(node):
     return result
 
 
-def position(matrix, vertex):
+def position(matrix, vertex, *, y_up=True):
     p = [sum(matrix[r][c] * vertex[c] for c in range(3)) + matrix[r][3] for r in range(3)]
     # glTF Y-up -> Gazebo Z-up, right handed, metre units.
-    return (p[0], -p[2], p[1])
+    return (p[0], -p[2], p[1]) if y_up else tuple(p)
 
 
 def mesh_normals(points, indices):
@@ -113,6 +113,8 @@ def validate_obj(path):
 
 
 class GLB:
+    y_up = True
+
     def __init__(self, path):
         content = Path(path).read_bytes()
         magic, version, length = struct.unpack_from('<4sII', content)
@@ -149,19 +151,20 @@ class GLB:
         offset = accessor.get('byteOffset', 0)
         return [struct.unpack_from(fmt, data, offset + i * stride) for i in range(accessor['count'])]
 
-    def primitives(self):
+    def primitives(self, excluded=()):
         def visit(index, parent):
             node = self.data['nodes'][index]
             matrix = multiply(parent, transform(node))
             name = node.get('name', f'node_{index}')
             # Remove the roof to make an overhead teaching view possible.
-            if name in ('Ceiling', 'WallsTop'):
+            if name in ('Ceiling', 'WallsTop') or name in excluded:
                 return
             if 'mesh' in node:
                 for primitive in self.data['meshes'][node['mesh']]['primitives']:
                     if primitive.get('mode', 4) != 4 or primitive.get('extensions'):
                         raise ValueError(f'{name}: only uncompressed triangles are supported')
-                    points = [position(matrix, p) for p in self.accessor(primitive['attributes']['POSITION'])]
+                    points = [position(matrix, p, y_up=self.y_up)
+                              for p in self.accessor(primitive['attributes']['POSITION'])]
                     indices = [p[0] for p in self.accessor(primitive['indices'])] if 'indices' in primitive else list(range(len(points)))
                     if len(indices) % 3 or any(i >= len(points) or i < 0 for i in indices):
                         raise ValueError(f'{name}: invalid triangle indices')
@@ -193,26 +196,34 @@ def write_materials(glb, output):
             if texture.get('texCoord', 0) != 0 or texture.get('extensions'):
                 raise ValueError('Only untransformed TEXCOORD_0 base textures are supported')
             image = glb.data['images'][glb.data['textures'][texture['index']]['source']]
-            suffix = {'image/png': 'png', 'image/jpeg': 'jpg'}[image['mimeType']]
-            filename = f'texture_{i}.{suffix}'
-            (output / filename).write_bytes(glb.view(image['bufferView']))
+            if 'bufferView' in image:
+                suffix = {'image/png': '.png', 'image/jpeg': '.jpg'}[image['mimeType']]
+                content = glb.view(image['bufferView'])
+            else:
+                asset = glb.image_root / image['uri']
+                suffix, content = asset.suffix, asset.read_bytes()
+            filename = f'texture_{i}{suffix}'
+            (output / filename).write_bytes(content)
             lines.append(f'map_Kd {filename}')
         lines.append('')
     (output / 'hospital.mtl').write_text('\n'.join(lines))
 
 
-def convert(source, output):
-    output = Path(output)
+class ExternalGLTF(GLB):
+    """The pinned Siemens description stores its meshes in URDF Z-up axes."""
+
+    y_up = False
+    def __init__(self, path):
+        self.data = json.loads(path.read_text())
+        buffers = self.data['buffers']
+        if len(buffers) != 1:
+            raise ValueError(f'{path}: expected one local buffer')
+        self.binary = (path.parent / buffers[0]['uri']).read_bytes()
+        self.image_root = path.parent
+
+
+def write_meshes(glb, primitives, origin, output):
     output.mkdir(parents=True, exist_ok=True)
-    glb = GLB(source)
-    primitives = list(glb.primitives())
-    floor = [points[i] for name, points, indices, *_ in primitives if name == 'Floor' for i in indices]
-    if not floor:
-        raise ValueError('Named Floor geometry is required to establish origin/height')
-    minimum = [min(p[i] for p in floor) for i in range(3)]
-    maximum = [max(p[i] for p in floor) for i in range(3)]
-    # Place the centre of the floor at x=y=0 and its top at z=0.
-    origin = [(minimum[0] + maximum[0])/2, (minimum[1] + maximum[1])/2, maximum[2]]
     write_materials(glb, output)
     vertex_offset, uv_offset, triangles, dropped = 1, 1, 0, 0
     bounds = {}
@@ -253,11 +264,27 @@ def convert(source, output):
             if uvs:
                 uv_offset += len(uvs)
     mesh_checks = {name: validate_obj(output / name) for name in ('hospital.obj', 'hospital_collision.obj')}
+    return bounds, triangles, dropped, mesh_checks
+
+
+def convert(source, output, excluded=()):
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    glb = GLB(source)
+    primitives = list(glb.primitives(excluded))
+    floor = [points[i] for name, points, indices, *_ in primitives if name == 'Floor' for i in indices]
+    if not floor:
+        raise ValueError('Named Floor geometry is required to establish origin/height')
+    minimum = [min(p[i] for p in floor) for i in range(3)]
+    maximum = [max(p[i] for p in floor) for i in range(3)]
+    # Place the centre of the floor at x=y=0 and its top at z=0.
+    origin = [(minimum[0] + maximum[0])/2, (minimum[1] + maximum[1])/2, maximum[2]]
+    bounds, triangles, dropped, mesh_checks = write_meshes(glb, primitives, origin, output)
     report = {'source_sha256': hashlib.sha256(Path(source).read_bytes()).hexdigest(),
               'source_origin_z_up': origin, 'floor_size_m': [maximum[i]-minimum[i] for i in range(2)],
               'triangles': triangles, 'dropped_degenerate_triangles': dropped,
               'mesh_checks': mesh_checks, 'bounds': bounds,
-              'limitations': ['Static environment, including doors and equipment',
+              'limitations': ['Static environment mesh. Excludes separately modelled devices',
                               'Ceiling and WallsTop omitted for overhead viewing',
                               'PBR materials approximated by OBJ/MTL base colours/textures']}
     (output / 'conversion.json').write_text(json.dumps(report, indent=2) + '\n')

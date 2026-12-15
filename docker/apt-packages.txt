@@ -1,6 +1,7 @@
 # Runtime and simulator foundation
 ros-humble-ros-gz
 ros-humble-rviz2
+qtbase5-dev
 ros-humble-tf2-ros
 ros-humble-xacro
 ros-humble-rqt-image-view

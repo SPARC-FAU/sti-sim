@@ -9,6 +9,12 @@ set -eo pipefail
 source /opt/ros/humble/setup.bash
 export XDG_RUNTIME_DIR=/tmp/sti/runtime
 scene=${STI_SCENE:-hospital}
+rviz_args=(-r __node:=rviz -p use_sim_time:=true)
+if [[ "$scene" == hospital ]]; then
+  source /opt/sti-hospital-controller/local_setup.bash
+  rviz_args=(-r __node:=rviz2 -p use_sim_time:=true -p 'robot_ids:=[robot_1]' --params-file
+    /opt/sti-hospital-controller/share/hospital_bringup/config/hospital_params.yaml)
+fi
 
 # The Gazebo window loads the robot meshes itself.
 resources=/opt/sti/worlds
@@ -32,7 +38,7 @@ if ! gazebo_open; then
 fi
 if ! rviz_open; then
   /opt/sti/scripts/render.sh rviz2 -d "/opt/sti/config/$scene.rviz" \
-    --ros-args -r __node:=rviz -p use_sim_time:=true < /dev/null > /tmp/sti/rviz.log 2>&1 &
+    --ros-args "${rviz_args[@]}" < /dev/null > /tmp/sti/rviz.log 2>&1 &
   opened+=(RViz)
 fi
 

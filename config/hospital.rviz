@@ -1,6 +1,8 @@
 Panels:
 - Class: rviz_common/Displays
   Name: Displays
+- Class: hospital_rviz_panel/HospitalControlPanel
+  Name: Hospital Control
 Visualization Manager:
   Class: ''
   Global Options:

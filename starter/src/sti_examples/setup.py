@@ -13,6 +13,7 @@ setup(
     install_requires=['setuptools'],
     entry_points={
         'console_scripts': [
+            'door_control = sti_examples.door_control:main',
             'keyboard_teleop = sti_examples.keyboard_teleop:main',
         ],
     },

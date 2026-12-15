@@ -37,6 +37,24 @@ def generate_launch_description():
         launch_arguments={'use_sim_time': 'True', 'is_public_sim': 'True',
                           'gazebo_version': 'gazebo'}.items(),
     )
+    hospital_params = str(Path(get_package_share_directory('hospital_bringup'))
+                          / 'config/hospital_params.yaml')
+    devices = [
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(Path(get_package_share_directory(package)) / 'launch' / filename)),
+            launch_arguments={'params_file': hospital_params}.items(),
+        )
+        for package, filename in (
+            ('hospital_controller', 'controller.launch.py'),
+            ('hospital_bringup', 'logging.launch.py'),
+        )
+    ]
+    joint_targets = Node(
+        package='hospital_arena', executable='joint_bridge_node', parameters=[hospital_params],
+        remappings=[('/joint_states', '/sti/hospital/target_joints')], output='screen',
+    )
+    device_bridge = ExecuteProcess(cmd=['python3', str(ROOT / 'scripts/hospital_devices.py')],
+                                   name='hospital_devices', output='screen')
     # The base isn't a ros2_control controller here: PAL's omni_drive_controller
     # isn't publicly released for Humble. initial_pose.add_planar_base adds the
     # Gazebo systems that move the base and publish odometry, and
@@ -48,12 +66,12 @@ def generate_launch_description():
                             name='gazebo_server', output='screen')
     spawn = ExecuteProcess(cmd=['python3', str(ROOT / 'scripts/spawn_robot.py')], output='screen')
     bridge = Node(package='ros_gz_bridge', executable='parameter_bridge', name='hospital_sensor_bridge',
-                  parameters=[{'config_file': str(ROOT / 'config/tiago_bridge.yaml'), 'use_sim_time': True}], output='screen')
+                  parameters=[{'config_file': str(ROOT / 'worlds/hospital/bridge.yaml'), 'use_sim_time': True}], output='screen')
     base = ExecuteProcess(cmd=['python3', str(ROOT / 'scripts/base_controller.py')],
                           name='base_controller', output='screen')
     reset = ExecuteProcess(cmd=['python3', str(ROOT / 'scripts/reset_service.py')],
                            name='reset_service', output='screen')
-    for process in (gazebo, bridge, base):
+    for process in (gazebo, bridge, base, joint_targets, device_bridge):
         actions.append(RegisterEventHandler(OnProcessExit(target_action=process,
             on_exit=[EmitEvent(event=Shutdown(reason='An essential hospital process exited; inspect gazebo.log'))])))
     def spawn_exited(event, context):
@@ -61,5 +79,5 @@ def generate_launch_description():
             return [EmitEvent(event=Shutdown(reason='TIAGo spawn failed; inspect gazebo.log'))]
         return []
     actions.append(RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=spawn_exited)))
-    actions += [gazebo, bringup, spawn, bridge, base, reset]
+    actions += [gazebo, bringup, spawn, bridge, base, reset, joint_targets, device_bridge, *devices]
     return LaunchDescription(actions)

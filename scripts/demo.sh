@@ -2,10 +2,11 @@
 set -eo pipefail
 source /opt/ros/humble/setup.bash
 if [[ "${STI_SCENE:-hospital}" == hospital ]]; then
+  source /opt/sti-hospital-controller/local_setup.bash
   # spawn_robot.py leaves a marker when the controllers never start (a rare
   # start-up race that freezes Gazebo). Only that case is retried.
   for attempt in 1 2 3; do
-    rm -f /tmp/sti/startup-stalled
+    rm -f /tmp/sti/startup-stalled /tmp/sti/tiago-controllers-ready
     /opt/sti/scripts/windows.sh
     /opt/sti/scripts/render.sh ros2 launch /opt/sti/scripts/hospital.launch.py > /tmp/sti/gazebo.log 2>&1 || true
     [[ -e /tmp/sti/startup-stalled ]] || break

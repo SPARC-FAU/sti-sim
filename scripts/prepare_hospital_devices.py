@@ -1,5 +1,6 @@
 """Generate Fortress links and command topics from the Siemens hospital description."""
 import argparse
+import copy
 import json
 from pathlib import Path
 import shutil
@@ -72,6 +73,18 @@ def prepare(glb, world, sensors, description):
         ['xacro', str(description / 'urdf/hospital.urdf.xacro')]))
     links = {element.get('name'): element for element in urdf.findall('link')}
     tree = ET.parse(world)
+    # One collision per tile of the static arena (see write_collision_tiles),
+    # each a copy of the world's walls_and_equipment template.
+    arena = tree.find(".//model[@name='hospital_arena']/link")
+    template = arena.find("collision[@name='walls_and_equipment']")
+    tiles = []
+    for tile in report['collision_tiles']:
+        collision = copy.deepcopy(template)
+        collision.set('name', Path(tile).stem)
+        collision.find('geometry/mesh/uri').text = f'hospital/{tile}'
+        tiles.append(collision)
+    position = list(arena).index(template)
+    arena[position:position + 1] = tiles
     # Motor-driven fixtures overlap their frames and guide rails by design.
     # TIAGo and ordinary movable objects use the default mask and hit both.
     for collision in tree.findall(".//model[@name='hospital_arena']/link/collision"):

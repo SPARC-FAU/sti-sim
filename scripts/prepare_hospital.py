@@ -7,6 +7,7 @@ and UVs. Unsupported compression, skins, animations or sparse accessors fail
 explicitly. PBR effects are approximated by traditional OBJ materials.
 """
 import argparse
+from contextlib import nullcontext
 from functools import lru_cache
 import hashlib
 import json
@@ -222,14 +223,52 @@ class ExternalGLTF(GLB):
         self.image_root = path.parent
 
 
-def write_meshes(glb, primitives, origin, output):
+COLLISION_TILE_M = 2.0
+
+
+def write_collision_tiles(tiles, corners, output):
+    """Write each collision tile as its own OBJ; return the paths relative to output.
+
+    One collision mesh spanning the whole arena has a bounding box that always
+    overlaps the robot, so the physics engine tests the robot against all of
+    its triangles on every step. Separate tiles let it skip the distant ones.
+    The triangles are only grouped, never cut or changed.
+    """
+    directory = output / 'collision'
+    directory.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for (column, row), faces in sorted(tiles.items()):
+        path = directory / f'walls_and_equipment_{column}_{row}.obj'
+        local = {}
+        for face in faces:
+            for corner in face:
+                local.setdefault(corner, len(local) + 1)
+        with path.open('w') as stream:
+            stream.write('# Static collision tile with explicit normals\n')
+            stream.writelines(corners[c][0] for c in local)
+            stream.writelines(corners[c][1] for c in local)
+            stream.writelines('f ' + ' '.join(f'{local[c]}//{local[c]}' for c in face) + '\n' for face in faces)
+        paths.append(path.relative_to(output))
+    return paths
+
+
+def write_meshes(glb, primitives, origin, output, tile_origin=None):
+    """Write the visual OBJ and the collision geometry (everything except the floor).
+
+    Without tile_origin the collision geometry is one hospital_collision.obj.
+    With it (the floor's lower x/y corner), each triangle goes to the
+    COLLISION_TILE_M square tile that contains its centre; see write_collision_tiles.
+    """
     output.mkdir(parents=True, exist_ok=True)
     write_materials(glb, output)
     vertex_offset, uv_offset, triangles, dropped = 1, 1, 0, 0
     bounds = {}
-    with (output / 'hospital.obj').open('w') as obj, (output / 'hospital_collision.obj').open('w') as collision:
+    tiles, corners = {}, {}
+    single = (output / 'hospital_collision.obj').open('w') if tile_origin is None else nullcontext()
+    with (output / 'hospital.obj').open('w') as obj, single as collision:
         obj.write('# Metres; Z-up; floor centred at origin\nmtllib hospital.mtl\n')
-        collision.write('# Static collision geometry with explicit normals\nmtllib hospital.mtl\nusemtl mat_default\n')
+        if collision:
+            collision.write('# Static collision geometry with explicit normals\nmtllib hospital.mtl\nusemtl mat_default\n')
         for number, (name, points, indices, uvs, material) in enumerate(primitives):
             shifted = [tuple(p[i] - origin[i] for i in range(3)) for p in points]
             normals, valid_indices = mesh_normals(shifted, indices)
@@ -238,14 +277,13 @@ def write_meshes(glb, primitives, origin, output):
             bounds.setdefault(name, []).append([[min(p[i] for p in shifted) for i in range(3)],
                                                 [max(p[i] for p in shifted) for i in range(3)]])
             obj.write(f'o part_{number}\n')
-            for p in shifted:
-                vertex = 'v ' + ' '.join(f'{v:.10g}' for v in p) + '\n'
-                obj.write(vertex)
-                collision.write(vertex)
-            for normal in normals:
-                record = 'vn ' + ' '.join(f'{v:.9g}' for v in normal) + '\n'
-                obj.write(record)
-                collision.write(record)
+            vertices = ['v ' + ' '.join(f'{v:.10g}' for v in p) + '\n' for p in shifted]
+            records = ['vn ' + ' '.join(f'{v:.9g}' for v in normal) + '\n' for normal in normals]
+            obj.writelines(vertices)
+            obj.writelines(records)
+            if collision:
+                collision.writelines(vertices)
+                collision.writelines(records)
             if uvs:
                 for u, v in uvs:
                     obj.write(f'vt {u:.7g} {1-v:.7g}\n')
@@ -258,12 +296,24 @@ def write_meshes(glb, primitives, origin, output):
                         else f'{vertex_offset+i}//{vertex_offset+i}' for i in triangle]
                 obj.write('f ' + ' '.join(face) + '\n')
                 if name != 'Floor':
-                    collision.write('f ' + ' '.join(f'{vertex_offset+i}//{vertex_offset+i}' for i in triangle) + '\n')
+                    if collision:
+                        collision.write('f ' + ' '.join(f'{vertex_offset+i}//{vertex_offset+i}' for i in triangle) + '\n')
+                    else:
+                        x, y = (sum(shifted[i][axis] for i in triangle) / 3 for axis in (0, 1))
+                        key = (int((x - tile_origin[0]) // COLLISION_TILE_M),
+                               int((y - tile_origin[1]) // COLLISION_TILE_M))
+                        tiles.setdefault(key, []).append(tuple(vertex_offset + i for i in triangle))
+                        for i in triangle:
+                            corners[vertex_offset + i] = (vertices[i], records[i])
                 triangles += 1
             vertex_offset += len(points)
             if uvs:
                 uv_offset += len(uvs)
-    mesh_checks = {name: validate_obj(output / name) for name in ('hospital.obj', 'hospital_collision.obj')}
+    if tile_origin is None:
+        names = ['hospital.obj', 'hospital_collision.obj']
+    else:
+        names = ['hospital.obj', *map(str, write_collision_tiles(tiles, corners, output))]
+    mesh_checks = {name: validate_obj(output / name) for name in names}
     return bounds, triangles, dropped, mesh_checks
 
 
@@ -279,10 +329,13 @@ def convert(source, output, excluded=()):
     maximum = [max(p[i] for p in floor) for i in range(3)]
     # Place the centre of the floor at x=y=0 and its top at z=0.
     origin = [(minimum[0] + maximum[0])/2, (minimum[1] + maximum[1])/2, maximum[2]]
-    bounds, triangles, dropped, mesh_checks = write_meshes(glb, primitives, origin, output)
+    size = [maximum[i]-minimum[i] for i in range(2)]
+    bounds, triangles, dropped, mesh_checks = write_meshes(
+        glb, primitives, origin, output, tile_origin=[-size[0]/2, -size[1]/2])
     report = {'source_sha256': hashlib.sha256(Path(source).read_bytes()).hexdigest(),
-              'source_origin_z_up': origin, 'floor_size_m': [maximum[i]-minimum[i] for i in range(2)],
+              'source_origin_z_up': origin, 'floor_size_m': size,
               'triangles': triangles, 'dropped_degenerate_triangles': dropped,
+              'collision_tiles': [name for name in mesh_checks if name.startswith('collision/')],
               'mesh_checks': mesh_checks, 'bounds': bounds,
               'limitations': ['Static environment mesh. Excludes separately modelled devices',
                               'Ceiling and WallsTop omitted for overhead viewing',

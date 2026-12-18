@@ -24,8 +24,11 @@
         <visual name="hospital_visual">
           <geometry><mesh><uri>hospital/hospital.obj</uri></mesh></geometry>
         </visual>
+        <!-- Template: the image build replaces this with one copy per 2 m tile of
+             the collision mesh (walls_and_equipment_<column>_<row>), which keeps
+             the physics fast. See write_collision_tiles in prepare_hospital.py. -->
         <collision name="walls_and_equipment">
-          <geometry><mesh><uri>hospital/hospital_collision.obj</uri></mesh></geometry>
+          <geometry><mesh><uri>hospital/collision/tile.obj</uri></mesh></geometry>
         </collision>
         <!-- A single physical floor avoids duplicate coplanar contacts. -->
         <collision name="floor">

@@ -72,10 +72,42 @@ class ConversionTests(unittest.TestCase):
             self.assertNotIn('Ceiling', report['bounds'])
             self.assertEqual(report['triangles'], 2)
             visual_faces = [s for s in (output/'hospital.obj').read_text().splitlines() if s.startswith('f ')]
-            collision_faces = [s for s in (output/'hospital_collision.obj').read_text().splitlines() if s.startswith('f ')]
+            collision_faces = [s for tile in report['collision_tiles']
+                               for s in (output/tile).read_text().splitlines() if s.startswith('f ')]
             self.assertEqual(len(visual_faces), 2)
             self.assertEqual(len(collision_faces), 1)
             self.assertIn('mat_default', (output/'hospital.mtl').read_text())
+
+    def test_collision_tiles_keep_every_triangle_unchanged(self):
+        def corners(path):
+            v, n = [], []
+            for line in path.read_text().splitlines():
+                kind, *values = line.split() or ['']
+                if kind == 'v':
+                    v.append(tuple(values))
+                elif kind == 'vn':
+                    n.append(tuple(values))
+                elif kind == 'f':
+                    refs = [c.split('//') for c in values]
+                    yield tuple((v[int(a)-1], n[int(b)-1]) for a, b in refs)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # A wall long enough to span tiles, split into many triangles.
+            points = [(x * 0.5, 0.0, z) for x in range(13) for z in (0.0, 1.0)]
+            indices = [i for x in range(12) for i in (2*x, 2*x+2, 2*x+1, 2*x+1, 2*x+2, 2*x+3)]
+            primitives = [('Wall', points, indices, None, -1)]
+            glb = type('Model', (), {'data': {}})()
+            converter.write_meshes(glb, primitives, (0, 0, 0), root/'single')
+            converter.write_meshes(glb, primitives, (0, 0, 0), root/'tiled', tile_origin=(0, -1))
+            tiles = sorted((root/'tiled/collision').glob('*.obj'))
+            self.assertEqual([t.name for t in tiles], [f'walls_and_equipment_{i}_0.obj' for i in range(3)])
+            tiled = sorted(face for tile in tiles for face in corners(tile))
+            self.assertEqual(tiled, sorted(corners(root/'single/hospital_collision.obj')))
+            for tile in tiles:
+                column = int(tile.stem.split('_')[-2])
+                for face in corners(tile):
+                    centre = sum(float(point[0]) for point, _ in face) / 3
+                    self.assertEqual(int(centre // converter.COLLISION_TILE_M), column)
 
     def test_non_triangle_input_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -90,7 +122,8 @@ class ConversionTests(unittest.TestCase):
             fixture(source)
             output = Path(directory) / 'output'
             report = converter.convert(source, output)
-            for name in ('hospital.obj', 'hospital_collision.obj'):
+            self.assertTrue(report['collision_tiles'])
+            for name in ('hospital.obj', *report['collision_tiles']):
                 check = converter.validate_obj(output/name)
                 self.assertEqual(check['normals'], check['vertices'])
                 self.assertEqual(report['mesh_checks'][name], check)
@@ -119,7 +152,10 @@ class ConversionTests(unittest.TestCase):
             report = converter.convert(ARENA, directory)
             for name, check in report['mesh_checks'].items():
                 self.assertEqual(check['normals'], check['vertices'], name)
-                self.assertGreater(check['triangles'], 300000)
+            self.assertGreater(report['mesh_checks']['hospital.obj']['triangles'], 300000)
+            tiles = [report['mesh_checks'][tile]['triangles'] for tile in report['collision_tiles']]
+            self.assertGreater(len(tiles), 1)
+            self.assertGreater(sum(tiles), 300000)
 
     def test_physics_smoke_test_rejects_crashes_even_with_zero_exit_status(self):
         spec = importlib.util.spec_from_file_location('validate_world', ROOT/'scripts/validate_world.py')
